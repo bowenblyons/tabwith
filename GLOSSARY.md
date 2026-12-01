@@ -69,9 +69,25 @@ One change to a Song, such as setting a Cell, inserting a Measure or renaming a 
 _Avoid_: Action (an action is the input that may produce a Command), edit, operation, event
 
 **Cursor**:
-Where one person is editing: a Track, a String and a moment in time. It is that person's own view state, not part of the Song, and in a live session the other person sees it.
+Where one person is editing: a Track, a String and a moment in time. It is that person's own view state, not part of the Song, and in a Live Session the others see it as Presence.
 _Avoid_: Caret, playhead (the playhead is where playback is)
 
 **Selection**:
 The Cells one person has marked to act on together, with a scope such as one Track's Measure or every Track's Measure. Like the Cursor, it is view state, not part of the Song.
 _Avoid_: Range, region (a Tuplet Region is something else)
+
+**Live Session**:
+Two or more people editing one Song at the same time, each on their own machine. It belongs to the Host and ends when the Host leaves.
+_Avoid_: Room, lobby (a Steam detail), multiplayer, collab
+
+**Host**:
+The person who starts a Live Session. It is their Song: they put everyone's Commands in one order, and only they save the Song's file.
+_Avoid_: Server, owner, leader
+
+**Guest**:
+A person who joins a Host's Live Session. A Guest edits the same Song but can only save their own copy.
+_Avoid_: Peer, client, joiner
+
+**Presence**:
+What a person in a Live Session shows the others of their view: their Cursor and Selection, in their colour and with their name. It is not part of the Song and is never undone.
+_Avoid_: Awareness, remote cursor (as the umbrella term)
