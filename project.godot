@@ -13,8 +13,12 @@ config_version=5
 config/name="TabWith"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
+run/main_scene="res://prototypes/deck_input/deck_input_probe.tscn"
 
 [display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=800
 
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
