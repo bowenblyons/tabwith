@@ -1,0 +1,292 @@
+<!doctype html>
+<!-- Throwaway prototype. Compare three Live Session layouts at 1280×800 via ?variant=A/B/C. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TabWith · Live Session prototype</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080b11;color:#edf2fb;font:16px system-ui;display:grid;height:100dvh;place-items:center}
+main{width:1280px;height:800px;position:absolute;transform-origin:center;background:#121822;overflow:hidden}
+button{font:600 16px system-ui;background:#283445;color:inherit;border:1px solid #394658;border-radius:9px;position:absolute;height:48px;touch-action:manipulation;cursor:pointer}
+button:hover{filter:brightness(1.26)}button.on{background:#97f2c7;color:#10221e;border-color:transparent}
+button.loop{background:#c1a6ff;color:#19152f}button.mute{background:#ffb580;color:#26190d}
+nav{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);background:#f4f3ed;color:#141923;border-radius:30px;display:flex;align-items:center;gap:14px;padding:3px;font-weight:bold;box-shadow:0 2px 14px #0008}
+nav button{position:static;border-radius:50%;width:46px;height:46px;color:white;font-size:22px}
+canvas{touch-action:none}body{overflow:hidden}
+canvas:focus{outline:none}
+button:focus-visible{outline:3px solid #ffc167;outline-offset:1px}
+#layer:not(:empty){position:absolute;inset:0 0 76px;clip-path:inset(68px 0 0)}
+section{position:absolute;background:#202c3c;border:1px solid #536277;border-radius:14px;padding:18px;box-shadow:0 12px 32px #0009}
+section button{position:static;text-align:left;padding:0 14px;display:block;width:100%;margin:6px 0}
+section h2{margin:4px 0 16px;font-size:20px}
+section small{color:#a9bad1;display:block;margin:14px 0;font-size:15px}
+section.B{right:0;top:76px;bottom:0;width:332px;border-radius:0}
+section.C{inset:76px 0 0;border-radius:0;display:grid;grid-template-columns:320px 1fr;gap:80px;padding:36px 68px}
+article{max-width:470px}
+.C article h2{font-size:32px;margin-top:56px}
+section.A{width:310px}
+button.track{color:#a2ddff;text-align:left;padding-left:10px}
+</style>
+<main><canvas tabindex="0" aria-label="Song grid" width="1280" height="800"></canvas><div id="buttons"></div>
+<div id="layer"></div><nav><button onclick="cycle(-1)">←</button><span id="variant"></span><button onclick="cycle(1)">→</button></nav></main>
+<script>
+const main=document.querySelector('main'),canvas=document.querySelector('canvas'),g=canvas.getContext('2d')
+onresize=()=>main.style.transform='scale('+Math.min(innerWidth/1280,innerHeight/800)+')';onresize()
+const mint='#88f1c4',gold='#ffc167',violet='#c3a8ff',white='#edf2fb',dim='#9daec5',panel='#1d2735'
+const names=['Guitar','Bass','Drums'], strings=[['e','B','G','D','A','E'],['G','D','A','E'],['HH','SD','BD']], colors=[mint,'#83c4ff','#ffa891']
+const song=strings.map(ss=>ss.map(()=>Array(128).fill('')))
+for(let m=0;m<8;m++){
+ let root=[3,5,3,7,8,7,5,3][m],i=m*16
+ for(let p of [0,3,6,8,10,14]){
+ song[0][5][i+p]=root;song[0][4][i+p]=root+2
+ if(p%4===0||p===6){song[1][3][i+p]=root;song[2][2][i+p]='●'}
+ }
+ for(let p of [2,5,12,15])song[0][p===12?1:2][i+p]=root+(p%3)
+ for(let p=0;p<16;p+=2)song[2][0][i+p]='×'
+ for(let p of [4,12])song[2][1][i+p]='●'
+}
+let pad=false;let v=new URLSearchParams(location.search).get('variant')||'A',track=0,row=2,c=32,h=0,start=0,follow=true,playing=false,loop=0,speed=100,menu=false,metro=false,muted=[false,false,false],solo=[false,false,false],ctx,last=0,areas=[],controls=[],before='',digitTime=0
+const audible=t=>!muted[t]&&(!solo.some(Boolean)||solo[t])
+const measure=p=>1+Math.floor(p/16), pos=p=>measure(p)+' · '+(1+Math.floor(p%16/4))+' · '+(1+p%4)
+function cycle(d){
+ v='ABC'[('ABC'.indexOf(v)+d+3)%3]
+ history.replaceState(null,'','?variant='+v);show(page==="picker"&&v==="A"?"session":page)
+}
+function rect(x,y,w,l,col){g.fillStyle=col;g.fillRect(x,y,w,l)}
+function label(s,x,y,size=16,col=white,align='left',weight=600){
+ g.font=weight+' '+size+'px system-ui';g.fillStyle=col;g.textAlign=align;g.textBaseline='middle';g.fillText(s,x,y)
+}
+function btn(s,x,y,w,action,style='',hint=''){
+ controls.push({s,x,y,w,action,style,hint})
+}
+function mix(t,x,y){
+ btn('M',x,y,48,()=>muted[t]=!muted[t],muted[t]?'mute':'','Mute '+names[t]+' · M')
+ btn('S',x+54,y,48,()=>solo[t]=!solo[t],solo[t]?'on':'','Solo '+names[t]+' · S')
+}
+function move(t,r,p){
+ track=t;row=Math.max(0,Math.min(strings[t].length-1,r));c=Math.max(0,Math.min(127,p));follow=false;digitTime=0
+}
+function ruler(x,y,w,n){
+ let size=w/n
+ rect(x,y,w,48,panel)
+ for(let k=0;k<n;k+=4){
+ let i=start+k,X=x+k*size
+ label(i%16?1+i%16/4:'M'+measure(i),X+9,y+25,i%16?14:17,i%16?dim:white)
+ }
+ if(loop!==null){
+ let a=Math.max(0,loop-start),b=Math.min(n,loop+32-start)
+ if(b>a){rect(x+a*size,y,(b-a)*size,5,violet);for(let k of [loop,loop+32])if(k>=start&&k<=start+n)rect(x+(k-start)*size-(k===loop?0:4),y,4,44,violet)}
+ }
+}
+function grid(t,x,y,w,height,n,mini=false){
+ let size=w/n,rh=height/strings[t].length
+ areas.push({t,x,y,w,height,n,mini})
+ rect(x,y,w,height,'#111923')
+ for(let k=0;k<n;k++){
+ let i=start+k,X=x+size*k
+ if(i%8<4)rect(X,y,size,height,'#182330')
+ if(loop!==null&&i>=loop&&i<loop+32)rect(X,y,size,height,'#ac8fff10')
+ rect(X,y,i%16?1:2,height,i%16===0?'#66718a':i%4?'#ffffff08':'#364457')
+ if(mini){
+ if(song[t].some(s=>s[i]!==''))rect(X+3,y+height*.3,size-6,height*.4,colors[t])
+ continue
+ }
+ for(let r=0;r<strings[t].length;r++){
+ let Y=y+rh*(r+.5),cursor=t===track&&r===row&&i===c,val=song[t][r][i]
+ rect(X,Y,size,1,'#49556a')
+ if(!k)label(strings[t][r],x-20,Y,15,dim,'center')
+ if(cursor)rect(X+1,Y-rh/2+1,size-2,rh-2,mint)
+ else if(val!=='')rect(X+size/2-12,Y-11,24,22,'#15202c')
+ if(val!=='')label(val,X+size/2,Y,Math.min(21,rh*.6),cursor?'#10251f':colors[t],'center',700)
+ }
+ }
+ if(playing&&h>=start&&h<start+n)rect(x+(h-start)*size,y,3,height,gold)
+}
+</script>
+<style>
+section.B{width:372px;padding:14px;overflow:auto;scrollbar-width:thin}section small{margin:9px 0} section h2{margin:0 0 10px} section button{margin:4px 0}
+section button, input,textarea,select{font:600 17px system-ui;padding:10px;border-radius:8px}
+input,textarea,select{background:#111923;color:white;border:1px solid #60738e;width:100%;min-height:46px}
+label{display:block;margin:10px 0;color:#b6c7dc}
+.row{display:flex;gap:6px;align-items:center}
+.row button{text-align:center;flex:1}
+section b{color:#88f1c4}
+#scope{background:#142330;padding:12px;border-left:3px solid #88f1c4;line-height:1.45;margin:10px 0}
+#warning{color:#ffc167}
+header{position:absolute;inset:10px 16px auto;display:flex;align-items:center;gap:24px;font-size:19px}
+header button{position:static;padding:0 20px}
+header strong{max-width:440px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+header span{color:#ffc167;margin-right:auto}
+#layer{z-index:2}#layer.shade{background:#060a1299}
+section.dialog{left:50%;top:400px;transform:translate(-50%,-50%);width:486px;padding:26px;max-height:638px;overflow:auto}
+section.wide{left:124px;right:0;top:76px;bottom:0;display:grid;grid-template-columns:325px 1fr;gap:30px;border-radius:0;padding:30px}
+aside{border-right:1px solid #536277;padding-right:26px;overflow:auto}
+article{max-width:none;overflow:auto;padding:4px}
+section{overflow-wrap:anywhere}section p{line-height:1.45;color:#bfd0e8}
+section button{height:auto;min-height:48px;margin:7px 0}
+button:focus-visible{outline:2px solid #c3a8ff}
+section .danger{color:#ffb580}
+nav{gap:9px}nav button.demo{background:#394658;width:auto;border-radius:22px;font-size:14px;padding:0 16px}
+#tabs{position:absolute;left:12px;top:672px;display:flex;gap:6px;overflow:auto;width:878px}
+#tabs button{position:static;max-width:250px;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 14px}
+</style>
+<style>
+nav select{width:208px;border-radius:26px;font-size:15px}
+section.B{padding:18px}
+section h2{margin:0 0 12px}
+.person{border-bottom:1px solid #415069;padding:12px 0;display:flex;justify-content:space-between;font-weight:600}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tiles button{margin:0;text-align:center;min-height:76px}
+#tabs .liveB{border:2px solid #c3a8ff}
+#tabs .liveC{border-bottom:5px solid #ffc167}
+section button:disabled{opacity:.6}
+header{gap:14px}header span{font-size:16px}
+#tabs{width:885px}
+</style>
+<header><button id="play">▶ Play</button><button class="loop">Loop 1–2</button><strong id="title"></strong><span id="status"></span><button id="access"></button><button id="controls">Controls</button></header>
+<div id="tabs"></div>
+<script>
+const $=id=>document.getElementById(id),layer=$('layer')
+main.append(document.querySelector("header"),$("tabs"))
+const friends=['Sam','Jules','Marin'],positions=[19,54,82],tones=[['#ffac80','#86cdff','#eca4ff'],['#fbb7dc','#e6e58d','#85cfff'],['#bca6ff','#ffad70','#72d4ff']]
+let role,people,page,note,active,copy,handlers,selected,filter,scenario
+const colour=i=>tones['ABC'.indexOf(v)][i]
+const count=()=>people.length+1
+const live=()=>role&&active
+const title=()=>!active?'Night Drive':copy?'Afterglow (live copy)':'Afterglow'
+const namesAt=i=>friends[i]+'  ·  '+names[i]+'  M'+measure(positions[i])
+const scenarios=['Live preview','Start as Host','Steam invite','Version mismatch','Guest disconnect','Lost connection','Host departure']
+document.querySelector('nav').insertAdjacentHTML('beforeend','<select id="demo" aria-label="Simulated scenario">'+scenarios.map((s,i)=>'<option value="'+i+'">'+s+'</option>').join('')+'</select><button class="demo" onclick="reset(0)">Reset</button>')
+$('demo').onchange=e=>reset(+e.target.value)
+function reset(i){
+ scenario=i;$('demo').value=i;playing=false;h=0;start=0;copy=false;active=true;filter='';selected=0;note=''
+ role=i===0||i===4?'Host':i>=5?'Guest':''
+ people=role?[0,1,2]:[]
+ if(i===2||i===3)active=false
+ if(i===4){people.pop();note='Marin disconnected. The session continues. Invite again to share the latest Song.'}
+ if(i>=5)return endGuest(i===5?'Connection lost':'Sam ended the session')
+ show(i===1?'controls':i===2||i===3?'invite':'session')
+}
+function draw(){
+ rect(0,0,1280,800,'#121822');areas=[]
+ const n=page?48:72,w=n*15.5
+ ruler(152,80,w,n)
+ for(let t=0;t<3;t++){
+ let y=[136,374,538][t],height=[230,156,122][t]
+ label(names[t],16,y+30,18,colors[t])
+ grid(t,152,y,w,height,n)
+ if(!live()||!people.includes(t))continue
+ const p=positions[t],x=152+(p-start)*15.5,rh=height/strings[t].length,Y=y+rh*(t===0?3:1),color=colour(t)
+ const off=p<start||p>=start+n
+ const text=friends[t]+'  M'+measure(p)
+ if(!off){
+ rect(x,Y,Math.min(4,start+n-p)*15.5,rh,color+'44')
+ g.strokeStyle=color;g.lineWidth=3;g.strokeRect(x+1,Y+1,13.5,rh-2)
+ let left=Math.min(x,152+w-108)
+ rect(left,Y-26,108,25,color);label(v==='B'?friends[t]:text,left+7,Y-14,14,'#101629')
+ }else{
+ let right=p>=start+n,edge=right?152+w:152
+ let left=right?edge-132:edge
+ let top=v==='A'?Y:v==='B'?y+6:y+height-33
+ rect(left,top,132,31,'#111923');rect(edge-(right?5:0),top,5,31,color)
+ label((right?'':'◀  ')+text+(right?'  ▶':''),left+66,top+15,15,color,'center')
+ }
+ }
+ if(live()&&v==='C'){
+ label('Song',495,697,14,dim)
+ rect(545,677,342,39,panel)
+ rect(545+start/128*342,677,n/128*342,39,'#344257')
+ for(let t of people){
+ let x=545+positions[t]/128*342
+ rect(x,682,4,29,colour(t));label(friends[t],x+8,697,14,colour(t))
+ }
+ }
+ label('M'+measure(start)+'–'+measure(start+n-1)+'   ·   PgUp / PgDn',16,761,15,dim)
+ label('Esc   Grid     ·     L   Live Session',1255,761,15,dim,'right')
+}
+function btn(text,fn,style=''){
+ return '<button class="'+style+'" onclick="handlers['+(handlers.push(fn)-1)+']()">'+text+'</button>'
+}
+const heading=s=>'<h2>'+s+'</h2>',p=s=>'<p>'+s+'</p>'
+function invite(i){
+ if(people.includes(i)||count()>=4)return
+ people.push(i);note=friends[i]+' accepted your invite. (Simulated)';show('session')
+}
+const available=()=>[0,1,2].filter(i=>!people.includes(i))
+function VariantA(){
+ return '<small>ONLINE STEAM FRIENDS</small>'+available().map(i=>btn('Invite   ·   '+friends[i],()=>invite(i))).join('')
+}
+function VariantB(){
+ return heading('Choose a friend')+'<div class="tiles">'+available().map(i=>btn('●<br>'+friends[i],()=>{selected=i;show('picker')},selected===i?'on':'')).join('')+'</div>'+btn('Send invite to '+friends[selected],()=>invite(selected),'on')
+}
+function VariantC(){
+ return heading('Find a Steam friend')+'<input aria-label="Find a friend" placeholder="Search online friends" oninput="filterFriends(this.value)"><div id="results">'+available().map(i=>btn(friends[i]+'    ·    Send invite',()=>invite(i))).join('')+'</div><small id="empty"></small>'
+}
+function filterFriends(q){
+ let found=0
+ for(const b of $('results').children){b.hidden=!b.textContent.toLowerCase().startsWith(q.toLowerCase());b.style.display=b.hidden?'none':'block';if(!b.hidden)found++}
+ $('empty').textContent=found?'':'No matching friends'
+}
+function endGuest(reason){
+ role='';people=[];copy=true;active=true;note=reason;playing=false;show('ended')
+}
+function content(){
+ const back=btn('Return to grid',()=>show(''))
+ const person=(name,desc,color)=>'<div class="person" style="color:'+color+'"><span>'+name+'</span><span>'+desc+'</span></div>'
+ const overlay=()=>btn('Steam overlay ↗',()=>show('overlay'))
+ switch(page){
+ case 'controls':return heading('Controls')+p(title())+btn('Live Session',()=>show('session'),'on')+back
+ case 'invite':return heading('Steam invite')+p('Sam invited you to edit Afterglow. TabWith is running. Accept in Steam to open the Song in its own tab.')+btn('Accept in Steam',()=>{
+ if(scenario===3)return show('refused')
+ role='Guest';active=true;people=[0,1,2];note='Joined Sam. Your other Song is still open.';show('session')
+ },'on')+btn('Decline',()=>show(''))
+ case 'refused':return heading('Couldn’t join Sam')+p('Your Song format is version 1. Sam uses version 2. Update TabWith to match the Host, then ask for another invite. Your Songs are unchanged.')+back
+ case 'ended':return heading(note)+p((note==='You left the session'?'The others can keep editing.':'The Live Session is over.')+' Afterglow (live copy) is unsaved. It includes 2 edits the Host didn’t confirm. Others may not have received them.')+btn('Save As…',()=>show('save'),'on')+btn('Keep editing the copy',()=>show(''))
+ case 'save':return heading('Save As')+p('Continue in the Song file chooser to save your own copy. The Host’s file stays unchanged.')+back
+ case 'overlay':return heading('Steam overlay')+p('Steam handles the invitation here. This preview sends nothing.')+btn('Back to Live Session',()=>show('session'))
+ case 'picker':return (v==='B'?VariantB():VariantC())+overlay()+btn('Back to Live Session',()=>show('session'))
+ case 'leave':return role==='Host'?heading('End for everyone?')+p('Guests keep unsaved copies, including any edits you haven’t confirmed. Your Song stays open.')+btn('Keep hosting',()=>show('session'),'on')+btn('End Live Session',()=>{role='';people=[];note='Session ended. Your Song stays open.';show('session')},'danger'):
+ heading('Leave Afterglow?')+p('Sam and the others can keep editing. You’ll need a new invitation to rejoin.')+btn('Stay in session',()=>show('session'),'on')+btn('Leave and keep a copy',()=>endGuest('You left the session'),'danger')
+ case 'session':
+ if(!active&&(role||copy))return heading('Live Session')+p('Afterglow is in another tab.')+btn('Go to Afterglow',()=>switchTab(true),'on')+back
+ if(!active)return heading('Night Drive')+p('Choose Start as Host in the demo menu to host a Song.')+back
+ if(copy&&!role)return heading('Afterglow (live copy)')+p('Two edits were unconfirmed. This copy is unsaved.')+btn('Save As…',()=>show('save'))+back
+ if(!live())return heading('Live Session')+p(note||'Start with the open Song, even if you haven’t saved it. Only invited friends can join.')+btn('Start live session',()=>{role='Host';people=[];note='Hosting an invite-only session.';show('session')},'on')+back
+ return heading('Live Session   ·   '+count()+' / 4')+
+ (note?'<div id="scope">'+note+'</div>':'')+
+ person('You',role,mint)+people.map(i=>person(friends[i],(role==='Guest'&&i===0?'Host · ':'')+names[i]+' M'+measure(positions[i]),colour(i))).join('')+
+ (role==='Host'?count()===4?p('Session full'):(v==='A'?VariantA():btn('Invite a friend…',()=>{selected=available()[0];show('picker')},'on'))+(v==='A'?overlay():''):p('Sam owns the file. You can save a separate copy.')+btn('Save As…',()=>show('save')))+
+ back+btn(role==='Host'?'End session for everyone…':'Leave session…',()=>show('leave'),'danger')
+ }
+}
+function switchTab(isLive){active=isLive;playing=false;h=0;show('')}
+function show(next){
+ page=next;handlers=[]
+ $('variant').textContent=({A:'A · Roster',B:'B · Tiles',C:'C · Search'})[v]
+ $('title').textContent=title()
+ $('play').textContent=playing?'Ⅱ Pause':'▶ Play'
+ $('status').textContent=live()?role+'   ·   '+count()+'/4':copy&&active?'Unsaved · 2 unconfirmed edits':'Local Song'
+ $('access').textContent=live()?(v==='B'?'● You  '+people.map(i=>friends[i]).join('  '):'● Live Session'):'Live Session'
+ $('access').className=live()?'on':''
+ const badge=({A:'● LIVE   ',B:'◉ '+count()+' live   ',C:'LIVE  ·  '+role+'    '})[v]
+ $('tabs').innerHTML=btn('Night Drive',()=>switchTab(false),!active?'on':'')+
+ ((active||role||copy)?btn((role?badge:'')+(copy?'● Afterglow (live copy)':'Afterglow'),()=>switchTab(true),(active?'on ':'')+(role?'live'+v:'')):'')
+ layer.innerHTML=page?'<section class="B">'+content()+'</section>':''
+ $('tabs').inert=!!page
+ if(page)layer.querySelector('input,button')?.focus({preventScroll:true});else canvas.focus()
+ draw()
+}
+layer.onclick=e=>{if(e.target===layer)show('')}
+$('controls').onclick=()=>show('controls')
+$('access').onclick=()=>show(page?'':'session')
+$('play').onclick=()=>{playing=!playing;$('play').textContent=playing?'Ⅱ Pause':'▶ Play'}
+onkeydown=e=>{
+ if(e.key==='Escape')return show('')
+ if(e.target.matches('input,select,textarea,[contenteditable]'))return
+ if(['ArrowLeft','ArrowRight'].includes(e.key))return cycle(e.key==='ArrowLeft'?-1:1)
+ if(e.key==='l')show(page?'':'session')
+ if(['PageUp','PageDown'].includes(e.key)){e.preventDefault();start=Math.min(56,Math.max(0,start+(e.key==='PageDown'?28:-28)));draw()}
+}
+setInterval(()=>{if(playing){h=(h+1)%32;draw()}},135)
+if(!['A','B','C'].includes(v))v='A'
+reset(0)
+</script>
