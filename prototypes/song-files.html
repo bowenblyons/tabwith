@@ -1,0 +1,272 @@
+<!doctype html>
+<!-- Throwaway prototype. Compare inline, modal and tabbed Song file flows at 1280×800 via ?variant=A/B/C. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TabWith · Song file prototype</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080b11;color:#edf2fb;font:16px system-ui;display:grid;height:100dvh;place-items:center}
+main{width:1280px;height:800px;position:absolute;transform-origin:center;background:#121822;overflow:hidden}
+button{font:600 16px system-ui;background:#283445;color:inherit;border:1px solid #394658;border-radius:9px;position:absolute;height:48px;touch-action:manipulation;cursor:pointer}
+button:hover{filter:brightness(1.26)}button.on{background:#97f2c7;color:#10221e;border-color:transparent}
+button.loop{background:#c1a6ff;color:#19152f}button.mute{background:#ffb580;color:#26190d}
+nav{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);background:#f4f3ed;color:#141923;border-radius:30px;display:flex;align-items:center;gap:14px;padding:3px;font-weight:bold;box-shadow:0 2px 14px #0008}
+nav button{position:static;border-radius:50%;width:46px;height:46px;color:white;font-size:22px}
+canvas{touch-action:none}body{overflow:hidden}
+canvas:focus{outline:none}
+button:focus-visible{outline:3px solid #ffc167;outline-offset:1px}
+#layer:not(:empty){position:absolute;inset:0 0 76px;clip-path:inset(68px 0 0)}
+section{position:absolute;background:#202c3c;border:1px solid #536277;border-radius:14px;padding:18px;box-shadow:0 12px 32px #0009}
+section button{position:static;text-align:left;padding:0 14px;display:block;width:100%;margin:6px 0}
+section h2{margin:4px 0 16px;font-size:20px}
+section small{color:#a9bad1;display:block;margin:14px 0;font-size:15px}
+section.B{right:0;top:76px;bottom:0;width:332px;border-radius:0}
+section.C{inset:76px 0 0;border-radius:0;display:grid;grid-template-columns:320px 1fr;gap:80px;padding:36px 68px}
+article{max-width:470px}
+.C article h2{font-size:32px;margin-top:56px}
+section.A{width:310px}
+button.track{color:#a2ddff;text-align:left;padding-left:10px}
+</style>
+<main><canvas tabindex="0" aria-label="Song grid" width="1280" height="800"></canvas><div id="buttons"></div>
+<div id="layer"></div><nav><button onclick="cycle(-1)">←</button><span id="variant"></span><button onclick="cycle(1)">→</button></nav></main>
+<script>
+const main=document.querySelector('main'),canvas=document.querySelector('canvas'),g=canvas.getContext('2d')
+onresize=()=>main.style.transform='scale('+Math.min(innerWidth/1280,innerHeight/800)+')';onresize()
+const mint='#88f1c4',gold='#ffc167',violet='#c3a8ff',white='#edf2fb',dim='#9daec5',panel='#1d2735'
+const names=['Guitar','Bass','Drums'], strings=[['e','B','G','D','A','E'],['G','D','A','E'],['HH','SD','BD']], colors=[mint,'#83c4ff','#ffa891']
+const song=strings.map(ss=>ss.map(()=>Array(128).fill('')))
+for(let m=0;m<8;m++){
+ let root=[3,5,3,7,8,7,5,3][m],i=m*16
+ for(let p of [0,3,6,8,10,14]){
+ song[0][5][i+p]=root;song[0][4][i+p]=root+2
+ if(p%4===0||p===6){song[1][3][i+p]=root;song[2][2][i+p]='●'}
+ }
+ for(let p of [2,5,12,15])song[0][p===12?1:2][i+p]=root+(p%3)
+ for(let p=0;p<16;p+=2)song[2][0][i+p]='×'
+ for(let p of [4,12])song[2][1][i+p]='●'
+}
+let pad=false;let v=new URLSearchParams(location.search).get('variant')||'A',track=0,row=2,c=32,h=0,start=0,follow=true,playing=false,loop=0,speed=100,menu=false,metro=false,count=false,muted=[false,false,false],solo=[false,false,false],ctx,last=0,areas=[],controls=[],before='',digitTime=0
+const audible=t=>!muted[t]&&(!solo.some(Boolean)||solo[t])
+const measure=p=>1+Math.floor(p/16), pos=p=>measure(p)+' · '+(1+Math.floor(p%16/4))+' · '+(1+p%4)
+function cycle(d){
+ v='ABC'[('ABC'.indexOf(v)+d+3)%3]
+ history.replaceState(null,'','?variant='+v);reset()
+}
+function rect(x,y,w,l,col){g.fillStyle=col;g.fillRect(x,y,w,l)}
+function label(s,x,y,size=16,col=white,align='left',weight=600){
+ g.font=weight+' '+size+'px system-ui';g.fillStyle=col;g.textAlign=align;g.textBaseline='middle';g.fillText(s,x,y)
+}
+function btn(s,x,y,w,action,style='',hint=''){
+ controls.push({s,x,y,w,action,style,hint})
+}
+function mix(t,x,y){
+ btn('M',x,y,48,()=>muted[t]=!muted[t],muted[t]?'mute':'','Mute '+names[t]+' · M')
+ btn('S',x+54,y,48,()=>solo[t]=!solo[t],solo[t]?'on':'','Solo '+names[t]+' · S')
+}
+function move(t,r,p){
+ track=t;row=Math.max(0,Math.min(strings[t].length-1,r));c=Math.max(0,Math.min(127,p));follow=false;digitTime=0
+}
+function ruler(x,y,w,n){
+ let size=w/n
+ rect(x,y,w,48,panel)
+ for(let k=0;k<n;k+=4){
+ let i=start+k,X=x+k*size
+ label(i%16?1+i%16/4:'M'+measure(i),X+9,y+25,i%16?14:17,i%16?dim:white)
+ }
+ if(loop!==null){
+ let a=Math.max(0,loop-start),b=Math.min(n,loop+32-start)
+ if(b>a){rect(x+a*size,y,(b-a)*size,5,violet);for(let k of [loop,loop+32])if(k>=start&&k<=start+n)rect(x+(k-start)*size-(k===loop?0:4),y,4,44,violet)}
+ }
+}
+function grid(t,x,y,w,height,n,mini=false){
+ let size=w/n,rh=height/strings[t].length
+ areas.push({t,x,y,w,height,n,mini})
+ rect(x,y,w,height,'#111923')
+ for(let k=0;k<n;k++){
+ let i=start+k,X=x+size*k
+ if(i%8<4)rect(X,y,size,height,'#182330')
+ if(loop!==null&&i>=loop&&i<loop+32)rect(X,y,size,height,'#ac8fff10')
+ rect(X,y,i%16?1:2,height,i%16===0?'#66718a':i%4?'#ffffff08':'#364457')
+ if(mini){
+ if(song[t].some(s=>s[i]!==''))rect(X+3,y+height*.3,size-6,height*.4,colors[t])
+ continue
+ }
+ for(let r=0;r<strings[t].length;r++){
+ let Y=y+rh*(r+.5),cursor=t===track&&r===row&&i===c,val=song[t][r][i]
+ rect(X,Y,size,1,'#49556a')
+ if(!k)label(strings[t][r],x-20,Y,15,dim,'center')
+ if(cursor)rect(X+1,Y-rh/2+1,size-2,rh-2,mint)
+ else if(val!=='')rect(X+size/2-12,Y-11,24,22,'#15202c')
+ if(val!=='')label(val,X+size/2,Y,Math.min(21,rh*.6),cursor?'#10251f':colors[t],'center',700)
+ }
+ }
+ if(playing&&h>=start&&h<start+n)rect(x+(h-start)*size,y,3,height,gold)
+}
+</script>
+<style>
+section.B{width:372px;padding:14px;overflow:auto;scrollbar-width:thin}section small{margin:9px 0} section h2{margin:0 0 10px} section button{margin:4px 0}
+section button, input,textarea,select{font:600 17px system-ui;padding:10px;border-radius:8px}
+input,textarea,select{background:#111923;color:white;border:1px solid #60738e;width:100%;min-height:46px}
+label{display:block;margin:10px 0;color:#b6c7dc}
+.row{display:flex;gap:6px;align-items:center}
+.row button{text-align:center;flex:1}
+section b{color:#88f1c4}
+#scope{background:#142330;padding:12px;border-left:3px solid #88f1c4;line-height:1.45;margin:10px 0}
+#warning{color:#ffc167}
+header{position:absolute;inset:10px 16px auto;display:flex;align-items:center;gap:24px;font-size:19px}
+header button{position:static;padding:0 20px}
+header strong{max-width:440px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+header span{color:#ffc167;margin-right:auto}
+#layer{z-index:2}#layer.shade{background:#060a1299}
+section.dialog{left:50%;top:400px;transform:translate(-50%,-50%);width:486px;padding:26px;max-height:638px;overflow:auto}
+section.wide{left:124px;right:0;top:76px;bottom:0;display:grid;grid-template-columns:325px 1fr;gap:30px;border-radius:0;padding:30px}
+aside{border-right:1px solid #536277;padding-right:26px;overflow:auto}
+article{max-width:none;overflow:auto;padding:4px}
+section{overflow-wrap:anywhere}section p{line-height:1.45;color:#bfd0e8}
+section button{height:auto;min-height:48px;margin:7px 0}
+button:focus-visible{outline:2px solid #c3a8ff}
+section .danger{color:#ffb580}
+nav{gap:9px}nav button.demo{background:#394658;width:auto;border-radius:22px;font-size:14px;padding:0 16px}
+#tabs{position:absolute;left:12px;top:672px;display:flex;gap:6px;overflow:auto;width:878px}
+#tabs button{position:static;max-width:250px;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 14px}
+</style>
+<header><button id="play">▶ Play</button><strong id="title"></strong><span id="state"></span><button id="edit">Edit a Cell</button><button id="files">Controls</button></header>
+<div id="tabs"></div>
+<script>
+const $=id=>document.getElementById(id),layer=$('layer'),nav=document.querySelector('nav')
+nav.insertAdjacentHTML('beforeend','<button class="demo" onclick="reset(true)">Test recovery</button><button class="demo" onclick="reset()">Reset</button>')
+let disk,tabs,current,stage,pending,notice,all,fail,recovery,draft,dest,previous,actions
+const home='Songs/Night Drive.tabwith',shared='Downloads/Afterglow (1).tabwith'
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const base=x=>x.split('/').pop()
+function reset(launch=false){
+ disk=new Map([[home,3],[shared,7],['Downloads/Future.tabwith','This Song was saved by a newer TabWith. Update to open it.'],['Downloads/Bad take.tabwith','Bass · Measure 4 · Fret 32 exceeds the maximum of 24.'],['Downloads/River.tabwith.json',9]])
+ current={path:home,fret:5,dirty:!launch};tabs=[current];recovery=launch;fail=all=false;playing=false;h=0;notice='Simulated files · No disk access';pending=null
+ if(launch)current.fret=3
+ show(launch?'restore':'menu')
+}
+function draw(){
+ rect(0,0,1280,800,'#121822')
+ $('variant').textContent=({A:'A · Side panel',B:'B · Dialogs',C:'C · Song tabs'})[v]
+ $('title').textContent=(current.recovered?"Recovered · ":"")+base(current.path)
+ $('state').textContent=current.dirty?'● Unsaved changes':'Saved'
+ $('play').textContent=playing?'Ⅱ Pause':'▶ Play'
+ song[0][2][32]=current.fret
+ areas=[];ruler(152,80,744,48)
+ for(let t=0;t<3;t++){
+ let y=[136,374,538][t]
+ label(names[t],16,y+30,18,colors[t])
+ grid(t,152,y,744,[230,156,122][t],48)
+ }
+ label(notice,16,762,15,mint)
+ label('Ctrl O   Open      Ctrl S   Save',1256,762,15,dim,'right')
+ if(v!=='C')label('Cursor   ·   Guitar    /    Measure 3    /    Fret '+current.fret,18,698,17,dim)
+}
+function btn(title,fn,style=''){
+ return '<button class="'+style+'" onclick="actions['+(actions.push(fn)-1)+']()">'+esc(title)+'</button>'
+}
+function done(message=''){
+ notice=message||'Back to the grid';pending=null;show('grid');canvas.focus()
+}
+function choose(path){
+ let data=disk.get(path)
+ if(typeof data==='string'){pending={path,error:data};show('invalid');return}
+ pending={path,fret:data,dirty:false}
+ if(path===current.path&& !current.recovered)return done('Already open · Edits kept')
+ protect()
+}
+function protect(){
+ if(v==='C'||!current.dirty)return openPending()
+ show('protect')
+}
+function openPending(){
+ if(v==='C'){
+ let existing=tabs.find(t=>t.path===pending.path&&!pending.recovered&&!t.recovered)
+ current=existing||pending
+ if(!existing)tabs.push(current)
+ }else{current=pending;tabs=[current]}
+ h=0;playing=false
+ if(current.recovered)recovery=false
+ done(current.recovered?'Recovered · Original unchanged':'Opened · '+base(current.path).slice(0,28))
+}
+function saveAs(){
+ draft=base(current.path).replace(/\.tabwith(\.json)?$/i,'')+' copy'
+ show('as')
+}
+function confirmName(){
+ draft=$('filename').value.trim()
+ if(!draft||/[\\/]/.test(draft))return $('hint').textContent='Enter a name without slashes.'
+ dest='Songs/'+draft.replace(/\.tabwith$/i,'')+'.tabwith'
+ if(dest===current.path||pending?.path===dest||tabs.some(t=>t.path===dest))return $('hint').textContent='Choose a different name. This Song is in use.'
+ if(disk.has(dest))show('overwrite')
+ else save(dest)
+}
+function save(path=current.path){
+ if(current.recovered&&path===current.path)return saveAs()
+ dest=path
+ if(fail){fail=false;show('failed');return}
+ disk.set(path,current.fret)
+
+ current.path=path;current.dirty=false;current.recovered=false
+ if(pending)return openPending()
+ done('Saved · '+base(path).slice(0,32))
+}
+function restore(){
+ pending={path:home,fret:8,dirty:true,recovered:true}
+ if(v==='C'&&tabs.length===1&&!current.dirty&&current.path===home)tabs=[]
+ protect()
+}
+function content(){
+ const back=btn('Cancel',()=>done('Cancelled · Song unchanged'))
+ const title=s=>'<h2>'+esc(s)+'</h2>'
+ const error=s=>'<p class="danger">'+esc(s)+'</p>'
+ const p=s=>'<p>'+esc(s)+'</p>'
+ const toggle=()=>btn(fail?'✓ Next save will fail':'Simulate a failed save',()=>{fail=!fail;show(stage)},fail?'danger':'')
+ switch(stage){
+ case 'menu':return title('Controls  /  Files')+'<b>'+esc(current.path)+'</b>'+p(current.dirty?'Unsaved changes · Fret '+current.fret:'Saved · Fret '+current.fret)+
+ btn(v==='C'?'Open in new tab…':'Open…',()=>show('open'),'on')+btn('Save',()=>save())+btn('Save As…',saveAs)+p('Save As switches to a new copy and leaves the original file untouched.')+
+ (recovery?btn('Review recovery copy',()=>show('restore')):'')+btn('Return to grid',()=>done())+'<small>PROTOTYPE</small>'+toggle()
+ case 'open':return title('Open a Song')+p('Downloads and Songs · Simulated chooser')+
+ [...disk.keys()].filter(x=>all||x.endsWith('.tabwith')).map(x=>btn(x,()=>choose(x))).join('')+
+ btn(all?'Filter to .tabwith':'Show all files',()=>{all=!all;show('open')})+back
+ case 'invalid':return title('Couldn’t open this Song')+p(pending.path)+error(pending.error)+p('Your current Song is unchanged.')+btn('Choose another file',()=>{pending=null;show('open')},'on')+back
+ case 'protect':return title('Save your edits?')+p(base(current.path)+' has unsaved edits. Opening '+(pending.recovered?'the recovery copy':base(pending.path))+' will replace it in the grid.')+
+ btn('Save and open',()=>save(),'on')+btn('Save As and open…',saveAs)+btn('Discard edits and open',openPending,'danger')+back+toggle()
+ case 'as':return title('Save As')+p('Save a new Song in Songs/. The original file stays unchanged.'+(pending?' Then open '+base(pending.path)+'.':''))+
+ '<label>File name<input id="filename" maxlength="64" value="'+esc(draft)+'"></label><small id="hint">.tabwith is added automatically.</small>'+btn('Save copy',confirmName,'on')+back
+ case 'overwrite':return title('Replace this file?')+p(dest)+btn('Choose another name',()=>show('as'),'on')+btn('Replace file',()=>save(dest),'danger')+back
+ case 'failed':return title('Save failed')+error('Couldn’t write '+dest+'. Folder is read-only.')+p('Your edits are still here. No file was replaced.'+(pending?' Opening '+base(pending.path)+' is paused.':''))+btn('Retry',()=>save(dest),'on')+btn('Save As…',saveAs)+btn('Keep editing',()=>done('Save failed · Edits kept'))
+ case 'restore':return title('Recover Night Drive?')+p('TabWith found a newer recovery copy on launch.')+'<div id="scope">Recovery copy · 10:42 · Fret 8<br>Saved at launch · 10:30 · Fret 3</div>'+p('Restore opens unsaved edits. Save As keeps the original safe.')+
+ btn('Restore recovery copy',restore,'on')+btn('Decide later',()=>done('Recovery available in Controls'))+btn('Discard recovery copy…',()=>show('discard'),'danger')
+ case 'discard':return title('Discard the 10:42 copy?')+p('The saved file and your open Song will stay unchanged.')+btn('Keep recovery copy',()=>show('restore'),'on')+btn('Discard recovery copy',()=>{recovery=false;done('Recovery discarded')},'danger')
+ }
+}
+function VariantA(body){return '<section class="B">'+body+'</section>'}
+function VariantB(body){return '<section class="dialog">'+body+'</section>'}
+function VariantC(body){return '<section class="wide"><aside><h2>Open Songs</h2>'+tabs.map(t=>btn((t.dirty?"● ":"")+(t.recovered?"Recovered · ":"")+base(t.path),()=>{current=t;done()},t===current?'on':'')).join('')+'<p>Opening another Song keeps your edits in their own tab.</p></aside><article>'+body+'</article></section>'}
+function show(next){
+ stage=next;actions=[];draw()
+ $('tabs').innerHTML=v==='C'&&['menu','grid'].includes(stage)?tabs.map(t=>btn((t.dirty?"● ":"")+(t.recovered?"Recovered · ":"")+base(t.path),()=>{current=t;done()},t===current?'on':'')).join(''):''
+ const active=stage!=='grid'
+ $('tabs').inert=active;document.querySelector('header').inert=active
+ layer.className=active&&stage!=='menu'&&v!=='A'?'shade':''
+ layer.innerHTML=active?(stage==='menu'?VariantA:({A:VariantA,B:VariantB,C:VariantC})[v])(content()):''
+ const focus=$('filename')||layer.querySelector('article button,section:not(.wide) button:not(.danger)')
+ focus?.focus({preventScroll:true});$('filename')?.select()
+}
+layer.onclick=e=>{if(e.target===layer)done()}
+$('files').onclick=()=>show('menu')
+$('edit').onclick=()=>{current.fret++;current.dirty=true;done('Edited Measure 3')}
+$('play').onclick=()=>{playing=!playing;draw()}
+onkeydown=e=>{
+ if(e.key==='Escape')return done()
+ if(e.target.id==='filename'){if(e.key==='Enter')confirmName();return}
+ if(['ArrowLeft','ArrowRight'].includes(e.key))return cycle(e.key==='ArrowLeft'?-1:1)
+ if(e.ctrlKey&&['o','s'].includes(e.key.toLowerCase())){
+ e.preventDefault()
+ if(!['grid','menu'].includes(stage))return
+ if(e.key==='o')show('open');else if(e.shiftKey)saveAs();else save()
+ }
+}
+setInterval(()=>{if(playing){h=(h+1)%32;draw()}},130)
+if(!["A","B","C"].includes(v))v="A";reset()
+</script>
