@@ -1,0 +1,246 @@
+<!doctype html>
+<!-- Throwaway prototype. Compare three Song settings layouts while looping at 1280×800 via ?variant=A/B/C. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TabWith · Song settings prototype</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080b11;color:#edf2fb;font:16px system-ui;display:grid;height:100dvh;place-items:center}
+main{width:1280px;height:800px;position:absolute;transform-origin:center;background:#121822;overflow:hidden}
+button{font:600 16px system-ui;background:#283445;color:inherit;border:1px solid #394658;border-radius:9px;position:absolute;height:48px;touch-action:manipulation;cursor:pointer}
+button:hover{filter:brightness(1.26)}button.on{background:#97f2c7;color:#10221e;border-color:transparent}
+button.loop{background:#c1a6ff;color:#19152f}button.mute{background:#ffb580;color:#26190d}
+nav{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);background:#f4f3ed;color:#141923;border-radius:30px;display:flex;align-items:center;gap:14px;padding:3px;font-weight:bold;box-shadow:0 2px 14px #0008}
+nav button{position:static;border-radius:50%;width:46px;height:46px;color:white;font-size:22px}
+canvas{touch-action:none}body{overflow:hidden}
+canvas:focus{outline:none}
+button:focus-visible{outline:3px solid #ffc167;outline-offset:1px}
+#layer:not(:empty){position:absolute;inset:0 0 76px;clip-path:inset(68px 0 0)}
+section{position:absolute;background:#202c3c;border:1px solid #536277;border-radius:14px;padding:18px;box-shadow:0 12px 32px #0009}
+section button{position:static;text-align:left;padding:0 14px;display:block;width:100%;margin:6px 0}
+section h2{margin:4px 0 16px;font-size:20px}
+section small{color:#a9bad1;display:block;margin:14px 0;font-size:15px}
+section.B{right:0;top:76px;bottom:0;width:332px;border-radius:0}
+section.C{inset:76px 0 0;border-radius:0;display:grid;grid-template-columns:320px 1fr;gap:80px;padding:36px 68px}
+article{max-width:470px}
+.C article h2{font-size:32px;margin-top:56px}
+section.A{width:310px}
+button.track{color:#a2ddff;text-align:left;padding-left:10px}
+</style>
+<main><canvas tabindex="0" aria-label="Song grid" width="1280" height="800"></canvas><div id="buttons"></div>
+<div id="layer"></div><nav><button onclick="cycle(-1)">←</button><span id="variant"></span><button onclick="cycle(1)">→</button></nav></main>
+<script>
+const main=document.querySelector('main'),canvas=document.querySelector('canvas'),g=canvas.getContext('2d')
+onresize=()=>main.style.transform='scale('+Math.min(innerWidth/1280,innerHeight/800)+')';onresize()
+const mint='#88f1c4',gold='#ffc167',violet='#c3a8ff',white='#edf2fb',dim='#9daec5',panel='#1d2735'
+const names=['Guitar','Bass','Drums'], strings=[['e','B','G','D','A','E'],['G','D','A','E'],['HH','SD','BD']], colors=[mint,'#83c4ff','#ffa891']
+const song=strings.map(ss=>ss.map(()=>Array(128).fill('')))
+for(let m=0;m<8;m++){
+ let root=[3,5,3,7,8,7,5,3][m],i=m*16
+ for(let p of [0,3,6,8,10,14]){
+ song[0][5][i+p]=root;song[0][4][i+p]=root+2
+ if(p%4===0||p===6){song[1][3][i+p]=root;song[2][2][i+p]='●'}
+ }
+ for(let p of [2,5,12,15])song[0][p===12?1:2][i+p]=root+(p%3)
+ for(let p=0;p<16;p+=2)song[2][0][i+p]='×'
+ for(let p of [4,12])song[2][1][i+p]='●'
+}
+let pad=false;let v=new URLSearchParams(location.search).get('variant')||'A',track=0,row=2,c=32,h=0,start=0,follow=true,playing=true,loop=0,speed=100,menu=false,metro=false,count=false,muted=[false,false,false],solo=[false,false,false],ctx,last=0,areas=[],controls=[],before='',digitTime=0
+const audible=t=>!muted[t]&&(!solo.some(Boolean)||solo[t])
+const measure=p=>1+Math.floor(p/16), pos=p=>measure(p)+' · '+(1+Math.floor(p%16/4))+' · '+(1+p%4)
+function cycle(d){
+ v='ABC'[('ABC'.indexOf(v)+d+3)%3]
+ history.replaceState(null,'','?variant='+v);openPanel()
+}
+function rect(x,y,w,l,col){g.fillStyle=col;g.fillRect(x,y,w,l)}
+function label(s,x,y,size=16,col=white,align='left',weight=600){
+ g.font=weight+' '+size+'px system-ui';g.fillStyle=col;g.textAlign=align;g.textBaseline='middle';g.fillText(s,x,y)
+}
+function btn(s,x,y,w,action,style='',hint=''){
+ controls.push({s,x,y,w,action,style,hint})
+}
+function mix(t,x,y){
+ btn('M',x,y,48,()=>muted[t]=!muted[t],muted[t]?'mute':'','Mute '+names[t]+' · M')
+ btn('S',x+54,y,48,()=>solo[t]=!solo[t],solo[t]?'on':'','Solo '+names[t]+' · S')
+}
+function move(t,r,p){
+ track=t;row=Math.max(0,Math.min(strings[t].length-1,r));c=Math.max(0,Math.min(127,p));follow=false;digitTime=0
+}
+function ruler(x,y,w,n){
+ let size=w/n
+ rect(x,y,w,48,panel)
+ for(let k=0;k<n;k+=4){
+ let i=start+k,X=x+k*size
+ label(i%16?1+i%16/4:'M'+measure(i),X+9,y+25,i%16?14:17,i%16?dim:white)
+ }
+ if(loop!==null){
+ let a=Math.max(0,loop-start),b=Math.min(n,loop+32-start)
+ if(b>a){rect(x+a*size,y,(b-a)*size,5,violet);for(let k of [loop,loop+32])if(k>=start&&k<=start+n)rect(x+(k-start)*size-(k===loop?0:4),y,4,44,violet)}
+ }
+}
+function grid(t,x,y,w,height,n,mini=false){
+ let size=w/n,rh=height/strings[t].length
+ areas.push({t,x,y,w,height,n,mini})
+ rect(x,y,w,height,'#111923')
+ for(let k=0;k<n;k++){
+ let i=start+k,X=x+size*k
+ if(i%8<4)rect(X,y,size,height,'#182330')
+ if(loop!==null&&i>=loop&&i<loop+32)rect(X,y,size,height,'#ac8fff10')
+ rect(X,y,i%16?1:2,height,i%16===0?'#66718a':i%4?'#ffffff08':'#364457')
+ if(mini){
+ if(song[t].some(s=>s[i]!==''))rect(X+3,y+height*.3,size-6,height*.4,colors[t])
+ continue
+ }
+ for(let r=0;r<strings[t].length;r++){
+ let Y=y+rh*(r+.5),cursor=t===track&&r===row&&i===c,val=song[t][r][i]
+ rect(X,Y,size,1,'#49556a')
+ if(!k)label(strings[t][r],x-20,Y,15,dim,'center')
+ if(cursor)rect(X+1,Y-rh/2+1,size-2,rh-2,mint)
+ else if(val!=='')rect(X+size/2-12,Y-11,24,22,'#15202c')
+ if(val!=='')label(val,X+size/2,Y,Math.min(21,rh*.6),cursor?'#10251f':colors[t],'center',700)
+ }
+ }
+ if(playing&&h>=start&&h<start+n)rect(x+(h-start)*size,y,3,height,gold)
+}
+</script>
+<style>
+section.B{width:372px;padding:14px;overflow:auto;scrollbar-width:thin}section small{margin:9px 0} section h2{margin:0 0 10px} section button{margin:4px 0}
+section button, input,textarea,select{font:600 17px system-ui;padding:10px;border-radius:8px}
+input,textarea,select{background:#111923;color:white;border:1px solid #60738e;width:100%;min-height:46px}
+label{display:block;margin:10px 0;color:#b6c7dc}
+.row{display:flex;gap:6px;align-items:center}
+.row button{text-align:center;flex:1}
+section b{color:#88f1c4}
+#scope{background:#142330;padding:12px;border-left:3px solid #88f1c4;line-height:1.45;margin:10px 0}
+#warning{color:#ffc167}
+header{position:absolute;inset:10px 16px auto;display:flex;align-items:center;gap:24px;font-size:19px}
+header button{position:static;padding:0 20px}
+#now{color:#ffc167;margin-left:auto}
+#cursor{color:#88f1c4}
+</style>
+<header><button class="on" id="play">Ⅱ Pause</button><button class="loop" disabled>Loop  1–2</button><strong id="title"></strong><span id="now"></span><span id="cursor"></span><button id="settings">Song settings</button></header>
+<script>
+const $=id=>document.getElementById(id),layer=$('layer')
+let info={title:'Night Drive',authors:'Alex & Sam',notes:'Double the last riff.',tempo:108}
+let changes={5:144},meters={},historyStack=[],notice='',m,mode
+const bpm=i=>changes[i]||(i>1?bpm(i-1):info.tempo)
+const end=i=>Object.keys(changes).map(Number).find(k=>k>i)-1||8
+const range=i=>'M'+i+(end(i)>i?'–'+end(i):'')
+const meter=i=>meters[i]||'4/4'
+const lengthOf=s=>Number(s[0])*4
+function draw(){
+ rect(0,0,1280,800,'#121822')
+ $('variant').textContent=({A:'A · Tabs',B:'B · Timeline',C:'C · One setting'})[v]
+ $('title').textContent=info.title
+ $('now').textContent=(playing?'Playing':'Paused')+'  M'+measure(h)+'  ·  '+bpm(measure(h))+' BPM'
+ $('cursor').textContent='Cursor  M'+measure(c)
+ areas=[];start=16*Math.max(0,measure(c)-3)
+ ruler(152,80,744,48)
+ for(let t=0;t<3;t++){
+ let y=[136,374,538][t]
+ label(names[t],16,y+30,18,colors[t])
+ grid(t,152,y,744,[230,156,122][t],48)
+ }
+ for(let i=1;i<=3;i++){
+ let n=lengthOf(meter(i+start/16))
+ if(n<16)rect(152+(i*16-16+n)*15.5,80,(16-n)*15.5,580,'#121822')
+ }
+ for(let i=1;i<=8;i++){
+ let x=12+(i-1)*114
+ rect(x,672,110,52,i===measure(c)?'#26483d':panel)
+ label('M'+i+'   '+meter(i),x+8,686,14,i===measure(c)?mint:dim)
+ label(bpm(i)+' BPM',x+8,709,15,i===measure(h)?gold:white)
+ }
+ label(notice||'Tap M1–8 to choose a Measure',16,762,16,mint)
+ label('Ctrl Z   Undo    ·    S   Settings',1255,762,16,dim,'right')
+}
+function closePanel(){layer.replaceChildren();canvas.focus();draw()}
+function openPanel(next){
+ m=measure(c)
+ mode=next||({A:'measure',B:'list',C:'pick'})[v]
+ layer.innerHTML='<section class="B"><h2>Song settings</h2>'+({A:VariantA,B:VariantB,C:VariantC})[v]()+'</section>'
+ preview();draw();layer.querySelector("input,select,textarea")?.focus({preventScroll:true})
+}
+function button(name,key){return '<button type="button" class="'+(mode===key?'on':'')+'" onclick="openPanel(\''+key+'\')">'+name+'</button>'}
+function VariantA(){
+ return '<div class="row">'+button('Whole Song','song')+button('Measure '+m,'measure')+'</div>'+form()
+}
+function VariantB(){
+ if(mode!=='list')return button('‹  All changes','list')+form()
+ let html=button('Song info  ·  Start '+info.tempo+' BPM','song')+'<small>Tempo and time signature by Measure</small>'
+ for(let i=1;i<=8;i++)html+='<button class="'+(i===m?'on':'')+'" onclick="c='+((i-1)*16)+';openPanel(\'measure\')">M'+i+'　 '+(changes[i]?'◆ ':'')+bpm(i)+' BPM　 '+meter(i)+(i===m?'　Cursor':'')+'</button>'
+ return html+'<small>◆ Tempo change · Tap to move Cursor</small>'
+}
+function VariantC(){
+ if(mode!=='pick')return button('‹  All settings','pick')+form()
+ return '<small>WHOLE SONG</small>'+button('Title, authors and notes','meta')+button('Starting tempo　 '+info.tempo+' BPM','start')+'<small>CURSOR　 ·　 MEASURE '+m+'</small>'+button('Tempo　 '+bpm(m)+' BPM　 ·　 '+range(m),'tempo')+button('Time signature　 '+meter(m)+'　 ·　 M'+m,'meter')+'<div id="scope">Each setting has its own Apply button. Playback continues while you edit.</div>'
+}
+function form(){
+ let meta=['song','meta'].includes(mode),startTempo=['song','start'].includes(mode),local=['measure','tempo'].includes(mode),sig=['measure','meter'].includes(mode)
+ return '<form onsubmit="applyEdit(event)" oninput="preview()"><p><b>'+(meta||startTempo?'Whole Song':'Cursor · Measure '+m+' · All Tracks')+'</b></p>'+
+ (meta?'<label>Title<input id="name" required></label><label>Authors<input id="authors"></label><label>Notes<textarea id="notes" rows="2"></textarea></label>':'')+
+ (startTempo||local?'<label>'+(local?'Tempo change':'Starting tempo')+' · BPM<input type="number" inputmode="numeric" id="tempo" min="1" max="999" '+(local?'placeholder="Inherit '+(m===1?info.tempo:bpm(m-1))+'"':'required')+'></label><div class="row"><button type="button" onclick="step(-1)">−</button>'+(local?'<button type="button" onclick="$(\'tempo\').value=\'\';preview()">Inherit</button>':'')+'<button type="button" onclick="step(1)">+</button></div>':'')+
+ (sig?'<label>Time signature<select id="meter"><option>4/4</option><option>3/4</option><option>2/4</option></select></label>':'')+
+ '<div id="scope"></div><div id="warning"></div><div class="row"><button type="button" onclick="closePanel()">Cancel</button><button class="on" id="apply">Apply</button></div></form>'
+}
+function step(d){$('tempo').value=Number($('tempo').value||bpm(m))+d;preview()}
+function preview(){
+ if(!$('apply'))return
+ if(!$('apply').dataset.ready){
+ $('apply').dataset.ready=1
+ if($('name')){ $('name').value=info.title;$('authors').value=info.authors;$('notes').value=info.notes }
+ if($('tempo'))$('tempo').value=['song','start'].includes(mode)?info.tempo:changes[m]||''
+ if($('meter'))$('meter').value=meter(m)
+ }
+ let lines=[],warning=''
+ if($('name'))lines.push('Song details apply to the whole Song.')
+ if($('tempo')){
+ let global=['song','start'].includes(mode),i=global?1:m
+ let value=$('tempo').value||(m===1?info.tempo:bpm(m-1))
+ lines.push(global&&changes[1]?'M1 overrides the starting tempo.':range(i)+' · '+value+' BPM'+(end(i)<8?'<br>M'+(end(i)+1)+' stays at '+changes[end(i)+1]+' BPM.':' through the end.'))
+ }
+ if($('meter')){
+ let loss=lengthOf(meter(m))-lengthOf($('meter').value)
+ lines.push('M'+m+' only · '+$('meter').value)
+ if(loss>0)warning='Removes the final '+loss+' Columns and their Cells and Spans. Undo restores them.'
+ }
+ $('scope').innerHTML=lines.join('<br>');$('warning').textContent=warning
+}
+function snapshot(){return JSON.stringify([info,changes,meters,song])}
+function applyEdit(e){
+ e.preventDefault()
+ let old=snapshot()
+ if($('name'))Object.assign(info,{title:$('name').value,authors:$('authors').value,notes:$('notes').value})
+ if($('tempo')){
+ if(['song','start'].includes(mode))info.tempo=+$('tempo').value
+ else if($('tempo').value)changes[m]=+$('tempo').value
+ else delete changes[m]
+ }
+ if($('meter')){
+ let s=$('meter').value
+ if(s!==meter(m))meters[m]=s
+ song.flat().forEach(a=>a.fill('',(m-1)*16+lengthOf(s),m*16))
+ }
+ if(snapshot()!==old){historyStack.push(old);notice='Applied · '+historyStack.length+' undo steps'}
+ closePanel()
+}
+layer.onclick=e=>{if(e.target===layer)closePanel()}
+$('play').onclick=()=>{playing=!playing;$('play').textContent=playing?'Ⅱ Pause':'▶ Play'}
+$('settings').onclick=()=>layer.children.length?closePanel():openPanel()
+canvas.onclick=e=>{
+ let x=e.offsetX,y=e.offsetY
+ if(y>=672&&y<=724&&x>=12&&x<924)c=Math.floor((x-12)/114)*16
+ draw()
+}
+onkeydown=e=>{
+ if(e.key==="Escape"){e.preventDefault();return closePanel()}
+ if(e.key==="Enter"&&e.target.tagName==="SELECT"){e.preventDefault();return e.target.form.requestSubmit()}
+ if(e.target.matches('input,textarea,select,[contenteditable]'))return
+ if(['ArrowLeft','ArrowRight'].includes(e.key))cycle(e.key==='ArrowLeft'?-1:1)
+ if(e.key==="s"&&!layer.children.length)openPanel()
+ if(e.ctrlKey&&e.key==='z'&&!layer.children.length&&historyStack.length){
+ let rows;[info,changes,meters,rows]=JSON.parse(historyStack.pop());song.splice(0,3,...rows);notice='Undone';draw()
+ }
+}
+function tick(){if(playing){h=(h+1)%32;if(h%16>=lengthOf(meter(measure(h))))h=(h+16-h%16)%32;draw()}setTimeout(tick,15000/bpm(measure(h)))}
+openPanel();tick()
+</script>
